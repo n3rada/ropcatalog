@@ -212,6 +212,8 @@ Input/output arguments that compete for standard input or produce incompatible o
 
 ## Development
 
+Start with [`CONTRIBUTING.md`](CONTRIBUTING.md) for the contribution workflow and [`DEVELOPMENT.md`](DEVELOPMENT.md) for architecture and implementation guidance.
+
 ```shell
 uv run pytest
 ```
