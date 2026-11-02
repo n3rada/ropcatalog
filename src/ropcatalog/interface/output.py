@@ -7,62 +7,38 @@ import re
 from typing import Any, TextIO
 
 # Local library imports
-from ..core import synthesis
 from . import terminal
 
 def interface_contract() -> dict[str, Any]:
     """Return the machine-readable interface and schema capabilities.
 
     Returns:
-        Machine-readable supported input, query, schema, and verification capabilities.
+        Machine-readable supported input, query, and output capabilities.
     """
     return {
         "schema": "ropcatalog.capabilities.v1",
         "inputs": ["rp++", "ROPgadget", "Ropper", "ropcatalog.catalog.v1"],
         "queries": {
             "exact": {"argument": "--query", "repeatable": True},
-            "semantic": {
+            "command": {
                 "argument": "--command",
                 "commands": sorted(terminal.Terminal.SUPPORTED_QUERY_COMMANDS),
                 "modifiers": ["/n", "/v"],
             },
             "batch": {
                 "argument": "--batch",
-                "record_keys": ["id", "query|command|plan|synthesize|gadget_id"],
+                "record_keys": ["id", "query|command|gadget_id"],
             },
             "serve": {"argument": "--serve", "transport": "JSONL standard input/output"},
         },
-        "synthesis": {
-            "goals": ["set", "write", "transition", "call", "postconditions"],
-            "profiles": sorted(synthesis.ABI_ARGUMENTS),
-            "mitigations": ["cet", "cfg", "kpti", "smap", "smep"],
-            "search": ["beam_width", "max_depth", "max_nodes", "per_effect"],
-            "outputs": ["chain words", "stack frames", "python", "pwntools"],
-            "stable_references": ["gadget_id", "locked"],
-        },
-        "constraints": [
-            "arch", "forbid", "max_stack_delta", "modules", "preserve",
-            "require_reads", "require_writes", "terminator",
-        ],
         "address_kinds": ["unknown", "rva", "va"],
-        "semantic_architectures": ["x86", "x64"],
-        "forbid_values": [
-            "call", "flags", "jump", "memory_read", "memory_write",
-            "syscall", "unknown",
-        ],
         "gadget_fields": [
             "id", "source_id", "source_sha256", "extractor", "extractor_version", "module",
-            "address", "address_kind", "arch", "bytes", "raw", "instructions", "semantics",
-            "formatted", "cost",
+            "address", "address_kind", "arch", "bytes", "raw", "instructions", "formatted",
         ],
         "outputs": [
-            "ropcatalog.query.v1", "ropcatalog.lookup.v1", "ropcatalog.plan.v1",
-            "ropcatalog.synthesis.v1", "ropcatalog.catalog.v1",
+            "ropcatalog.query.v1", "ropcatalog.lookup.v1", "ropcatalog.catalog.v1",
         ],
-        "verification": {
-            "levels": ["syntactic", "capstone", "unicorn"],
-            "can_execute_target_bytes": True,
-        },
     }
 
 

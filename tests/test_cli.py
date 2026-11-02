@@ -233,7 +233,7 @@ class TestBatchMode:
         assert record["gadgets"][0]["address_kind"] == "rva"
         assert record["gadgets"][0]["raw"] == "pop rdi ; ret"
 
-    def test_parses_raw_and_semantic_queries(self, tmp_path):
+    def test_parses_raw_and_named_command_queries(self, tmp_path):
         batch = tmp_path / "queries.jsonl"
         batch.write_text(
             "# ignored\n\npop rdi ; ret\n"
@@ -292,7 +292,7 @@ class TestBatchMode:
         assert artifact_records[0]["gadgets"][0]["arch"] == "x64"
         assert artifact_records[1]["query"] == "? pop rdi ; ret"
 
-    def test_jsonl_ranks_low_side_effect_gadget_first(self, tmp_path, monkeypatch, capsys):
+    def test_jsonl_ranks_shorter_gadget_first(self, tmp_path, monkeypatch, capsys):
         catalog = tmp_path / "libc.txt"
         catalog.write_text(
             "FileFormat: ELF, Arch: x64\n"
@@ -309,26 +309,18 @@ class TestBatchMode:
 
         record = json.loads(capsys.readouterr().out)
         assert record["gadgets"][0]["raw"] == "pop rdi ; ret"
-        assert record["gadgets"][0]["semantics"]["stack_delta"] == 16
+        assert record["ranking"] == "instruction-count-v1"
+        assert "semantics" not in record["gadgets"][0]
 
-    def test_constraints_explain_rejection(self, tmp_path, monkeypatch, capsys):
-        catalog = tmp_path / "libc.txt"
-        catalog.write_text("0x1: pop rdi ; ret\n", encoding="utf-8")
+    def test_semantic_constraints_are_not_accepted(self, tmp_path):
         batch = tmp_path / "query.jsonl"
         batch.write_text(
             '{"command":"pop rdi","constraints":{"require_writes":"rax"}}\n',
             encoding="utf-8",
         )
-        monkeypatch.setattr(sys, "argv", [
-            "ropcatalog", str(catalog), "--batch", str(batch), "--jsonl",
-        ])
 
-        assert main() == 1
-
-        record = json.loads(capsys.readouterr().out)
-        assert record["failure"] == "constraints_rejected_all"
-        assert record["rejections"] == {"required_write": 1}
-        assert record["alternatives"][0]["rejected_by"] == ["required_write"]
+        with pytest.raises(ValueError, match="unsupported keys: constraints"):
+            parse_batch_queries(str(batch))
 
     def test_reusable_catalog_round_trip(self, tmp_path, monkeypatch, capsys):
         source = tmp_path / "libc.txt"
@@ -350,35 +342,6 @@ class TestBatchMode:
             "raw": "pop rdi ; ret",
         }]
 
-    def test_plan_auto_preserves_prior_values(self, tmp_path, monkeypatch, capsys):
-        catalog = tmp_path / "libc.txt"
-        catalog.write_text(
-            "FileFormat: ELF, Arch: x64\n"
-            "0x1: pop rdi ; ret\n"
-            "0x2: pop rsi ; pop rdi ; ret\n"
-            "0x3: pop rsi ; ret\n",
-            encoding="utf-8",
-        )
-        batch = tmp_path / "plan.jsonl"
-        batch.write_text(
-            '{"id":"call","plan":['
-            '{"command":"pop rdi","values":{"rdi":"<arg0>"}},'
-            '{"command":"pop rsi","values":{"rsi":"<arg1>"}}]}\n',
-            encoding="utf-8",
-        )
-        monkeypatch.setattr(sys, "argv", [
-            "ropcatalog", str(catalog), "--batch", str(batch), "--jsonl",
-        ])
-
-        assert main() == 0
-
-        record = json.loads(capsys.readouterr().out)
-        assert record["schema"] == "ropcatalog.plan.v1"
-        assert [gadget["address"] for gadget in record["gadgets"]] == ["0x1", "0x3"]
-        assert record["steps"][1]["auto_preserve"] == ["rdi"]
-        assert record["verification"]["status"] == "consistent"
-        assert record["verification"]["executes_target_bytes"] is False
-
     def test_serve_reuses_loaded_catalog(self, tmp_path, monkeypatch, capsys):
         catalog = tmp_path / "libc.txt"
         catalog.write_text("FileFormat: ELF, Arch: x64\n0x2: pop rdi ; ret\n", encoding="utf-8")
@@ -396,7 +359,7 @@ class TestBatchMode:
         assert [record["id"] for record in records] == ["first", "second"]
         assert all(record["count"] == 1 for record in records)
 
-    def test_synthesis_propagates_values_and_emits_chain(self, tmp_path, monkeypatch, capsys):
+    def test_serve_rejects_removed_synthesis(self, tmp_path, monkeypatch, capsys):
         catalog = tmp_path / "libc.txt"
         catalog.write_text(
             "FileFormat: ELF, Arch: x64\n"
@@ -413,56 +376,11 @@ class TestBatchMode:
         assert main() == 0
 
         record = json.loads(capsys.readouterr().out)
-        assert record["status"] == "ok"
-        assert record["state"]["registers"]["rcx"] == "0x41"
-        assert [word["value"] for word in record["chain"]["words"][:3]] == [
-            "0x10000001", "0x41", "0x10000002",
-        ]
-        assert "base_libc" not in record["rendered"]["python"]
+        assert record["schema"] == "ropcatalog.error.v1"
+        assert record["status"] == "error"
+        assert "exactly one of 'query', 'command', or 'gadget_id'" in record["failure"]
 
-    def test_synthesis_builds_windows_call_frame_and_arbitrary_write(self, tmp_path, monkeypatch, capsys):
-        catalog = tmp_path / "ntdll.dll.txt"
-        catalog.write_text(
-            "FileFormat: PE, Arch: x64\n"
-            "0x1: pop rax ; ret\n"
-            "0x2: pop rcx ; ret\n"
-            "0x3: mov qword ptr [rax], rcx ; ret\n",
-            encoding="utf-8",
-        )
-        monkeypatch.setattr(sys, "stdin", io.StringIO(
-            '{"synthesize":{"profile":"windows-x64","scratch":"0x41410000",'
-            '"write":{"address":"[rax]","value":"0x42","width":64},'
-            '"call":{"module":"ntdll.dll","address":"0x100","arguments":["0x42"],'
-            '"return":"0x43434343"},"bases":{"ntdll.dll":"0x10000000"},'
-            '"filler":"0x44444444"}}\n'
-        ))
-        monkeypatch.setattr(sys, "argv", ["ropcatalog", str(catalog), "--serve", "--address-kind", "rva"])
-
-        assert main() == 0
-
-        record = json.loads(capsys.readouterr().out)
-        assert record["status"] == "ok"
-        assert record["state"]["memory_goals"] == [0]
-        assert record["chain"]["words"][-5]["value"] == "0x43434343"
-        assert all(word["kind"] == "shadow" for word in record["chain"]["words"][-4:])
-
-    def test_synthesis_reports_bad_bytes_and_cet(self, tmp_path, monkeypatch, capsys):
-        catalog = tmp_path / "kernel.txt"
-        catalog.write_text("FileFormat: PE, Arch: x64\n0x1: pop rcx ; ret\n", encoding="utf-8")
-        monkeypatch.setattr(sys, "stdin", io.StringIO(
-            '{"synthesize":{"set":{"rcx":"0x41"},"bases":{"kernel":"0x10000000"},'
-            '"bad_bytes":"\\\\x00","filler":"0x41414141","mitigations":"cet"}}\n'
-        ))
-        monkeypatch.setattr(sys, "argv", ["ropcatalog", str(catalog), "--serve", "--address-kind", "rva"])
-
-        assert main() == 0
-
-        record = json.loads(capsys.readouterr().out)
-        assert record["status"] == "partial"
-        assert record["chain"]["bad_byte_words"]
-        assert any("CET shadow stack" in issue for issue in record["verification"]["issues"])
-
-    def test_stable_id_lookup_and_lock(self, tmp_path, monkeypatch, capsys):
+    def test_stable_id_lookup(self, tmp_path, monkeypatch, capsys):
         catalog = tmp_path / "libc.txt"
         catalog.write_text("FileFormat: ELF, Arch: x64\n0x1: pop rcx ; ret\n", encoding="utf-8")
         parsed = Gadgets([catalog], address_kind="rva")
@@ -470,15 +388,14 @@ class TestBatchMode:
         capsys.readouterr()
         monkeypatch.setattr(sys, "stdin", io.StringIO(
             f'{{"id":"lookup","gadget_id":"{gadget_id}"}}\n'
-            f'{{"id":"lock","synthesize":{{"set":{{"rcx":"0x41"}},"locked":["{gadget_id}"]}}}}\n'
         ))
         monkeypatch.setattr(sys, "argv", ["ropcatalog", str(catalog), "--serve", "--address-kind", "rva"])
 
         assert main() == 0
 
-        lookup, locked = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+        lookup = json.loads(capsys.readouterr().out)
         assert lookup["status"] == "ok"
-        assert locked["gadgets"][0]["id"] == gadget_id
+        assert lookup["gadgets"][0]["id"] == gadget_id
 
     def test_source_provenance_reports_extractor_version(self, tmp_path, monkeypatch, capsys):
         catalog = tmp_path / "ntdll.txt"

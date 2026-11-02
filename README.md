@@ -1,19 +1,18 @@
 # 📖 ropcatalog
 
-`ropcatalog` is a post-extraction x86/x64 ROP gadget finder, semantic search engine, and bounded ROP-chain builder for exploit development. It consumes dumps from [rp++](https://github.com/0vercl0k/rp), [ROPgadget](https://github.com/JonathanSalwan/ROPgadget), and [Ropper](https://github.com/sashs/Ropper), then makes useful gadgets fast to find, compare, and reuse.
+`ropcatalog` is a post-extraction x86/x64 ROP gadget finder and structured catalogue for exploit development. It consumes dumps from [rp++](https://github.com/0vercl0k/rp), [ROPgadget](https://github.com/JonathanSalwan/ROPgadget), and [Ropper](https://github.com/sashs/Ropper), then makes useful gadgets fast to find, compare, and reuse.
 
-This is the semantic post-processing layer for gadget extractors, not another disassembler. `ropcatalog` filters unstable and bad-character addresses, removes duplicate gadgets per module, models side effects, and ranks candidates by exploit context. Use the interactive REPL while building an exploit, concise commands in shell pipelines, or the JSONL interface when a script or AI agent needs exact retrieval and a verifiable chain plan.
+This is a post-processing layer for gadget extractors, not another disassembler or symbolic execution engine. `ropcatalog` filters unstable and bad-character addresses, normalizes extractor records, and removes duplicate gadgets per module. Use the interactive REPL while building an exploit, concise commands in shell pipelines, or bounded JSONL when a script or AI agent needs a small deterministic candidate set.
 
 Built during an [OffSec](https://www.offsec.com/) journey, primarily for the [EXP-301](https://www.offsec.com/courses/exp-301/) and [EXP-401](https://www.offsec.com/courses/exp-401/) courses focused on Windows exploit development and ROP-chain construction.
 
 ## Why ropcatalog
 
 - Query by exact instructions, regex, or exploit intent such as `pivot reg`, `copy rax`, `writeptr rcx`, and `syscall`.
-- Keep bad characters, stack effects, memory writes, register clobbers, and control flow visible during selection.
+- Filter bad-character addresses and normally unstable instruction sequences.
 - Format selected addresses for Python, C++, or JavaScript exploit code, including ASLR-relative expressions.
 - Parse multiple modules once and save a reusable catalog for low-latency queries.
-- Give scripts and agents bounded JSONL output, stable gadget IDs, rejection evidence, and deterministic artifacts.
-- Synthesize register setup, arbitrary writes, indirect transitions, and ABI calls with explicit search limits.
+- Give scripts and agents bounded JSONL output, stable gadget IDs, source provenance, and deterministic artifacts.
 
 `ropcatalog` does not scan binaries. Use your preferred gadget extractor, then pass its text output to `ropcatalog`.
 
@@ -78,7 +77,7 @@ Run `help` in the REPL for the complete command list. Common operations include:
 | Find stack operations | `push`, `pop`, `pushad`, `popad`, `ppr`, `pivot` | `pivot reg` |
 | Find control transfers | `ret`, `jump`, `call`, `syscall`, `transition` | `call rax` |
 
-Append `/v` to restrict semantic results to volatile registers. Append `/n` to include candidates rejected by normal stability filtering. Modifiers can appear in either order.
+Append `/v` to restrict command results to volatile registers. Append `/n` to include candidates rejected by normal stability filtering. Modifiers can appear in either order.
 
 For a single shell-friendly operation, use `--command`:
 
@@ -99,24 +98,24 @@ The machine interface is designed to avoid repeatedly loading a large gadget dum
 
 ### Batch Queries
 
-`--batch` accepts one UTF-8 request per line. Plain lines are exact gadget queries. JSON objects support exact queries, semantic commands, constraints, fixed plans, synthesis, and stable-ID lookup:
+`--batch` accepts one UTF-8 request per line. Plain lines are exact gadget queries. JSON objects support exact queries, named commands, and stable-ID lookup:
 
 ```jsonl
 pop rdi ; ret
 {"id":"pivot","command":"pivot reg"}
-{"id":"arg0","command":"pop rdi","constraints":{"preserve":["rsi","rdx"],"terminator":"ret","max_stack_delta":32,"forbid":["memory_write","unknown"]}}
+{"id":"arg0","command":"pop rdi"}
 ```
 
 ```shell
 ropcatalog target.txt --batch requests.jsonl --jsonl --limit 10
 ```
 
-Each response reports the total match count, bounded results, selected ranking, and rejection counts. Rejected requests include relaxed alternatives when useful. Gadget records can contain source provenance, architecture, address kind, opcode bytes, register assignments, stack/control/memory effects, contextual cost, and copy-paste output.
+Each response reports the total match count, bounded results, deterministic instruction-count ranking, and an explicit failure when no candidate exists. Gadget records contain source provenance, architecture, address kind, opcode bytes, normalized instructions, and copy-paste output.
 
 Use `--fields` to reduce output volume:
 
 ```shell
-ropcatalog target.ropcatalog --batch requests.jsonl --jsonl --fields id,module,address,raw,semantics
+ropcatalog target.ropcatalog --batch requests.jsonl --jsonl --fields id,module,address,raw
 ```
 
 ### Reusable Catalogs
@@ -130,7 +129,7 @@ ROPgadget --binary ./target | ropcatalog --stdin-module target --address-kind rv
 Use `--serve` when a long-running process needs many sequential requests. The catalog stays in memory and one flushed JSON response is emitted for each input line:
 
 ```shell
-ropcatalog target.ropcatalog --serve --fields id,module,address,address_kind,raw,semantics
+ropcatalog target.ropcatalog --serve --fields id,module,address,address_kind,raw
 ```
 
 By default, `--jsonl` writes only JSONL to standard output and suppresses routine diagnostics. `--artifact-dir` writes module-named `.ropcatalog.jsonl` files instead of printing results. `--verbose` intentionally restores diagnostic text and cannot be combined with `--artifact-dir`.
@@ -139,41 +138,17 @@ By default, `--jsonl` writes only JSONL to standard output and suppresses routin
 ropcatalog target.txt --batch requests.jsonl --jsonl --artifact-dir artifacts
 ```
 
-### Chain Synthesis
-
-Use a `synthesize` request when the required result is a chain rather than an individual gadget. Declare register values, memory writes, a direct ABI call, or an indirect transition. Search limits keep work bounded and reproducible.
-
-```jsonl
-{"id":"protect","synthesize":{"profile":"windows-x64","call":{"module":"kernel32.dll","address":"0x12340","address_kind":"rva","arguments":["0x41410000","0x1000","0x40","0x41411000"]},"bases":{"kernel32.dll":"0x7ffb12340000"},"scratch":["0x41412000"],"search":{"beam_width":32,"max_depth":8,"max_nodes":5000,"per_effect":16},"emit":["python","pwntools"]}}
-```
-
-The result includes:
-
-- ordered gadgets and stable IDs;
-- register state before and after each gadget;
-- chain words, stack frames, padding, relocations, and ABI stack requirements;
-- satisfied postconditions, unresolved assumptions, and target-clobber information;
-- cost vectors, rejected candidates, and non-dominated alternatives;
-- mitigation issues for CET, CFG, KPTI, SMEP, and SMAP when requested.
-
-Use `{"gadget_id":"<id>"}` to retrieve a previous gadget exactly. Resubmit a synthesis request with selected IDs in `locked` to preserve or replace individual choices without depending on result order.
-
-`verify:"syntactic"` is the dependency-free default. `verify:"bytes"` optionally re-disassembles extractor opcode bytes with Capstone. `verify:"emulate"` optionally executes a fully resolved local chain with bounded Unicorn emulation and validates concrete register postconditions. If bytes, module bases, or concrete values are unavailable, the verification result states that limitation rather than claiming execution.
-
-The synthesizer is conservative. It does not model every instruction or prove that a chain works in the complete target process. Review dynamic stack behavior, unresolved relocations, writable-memory assumptions, and mitigation-specific transitions before using emitted exploit code.
-
 ## Filtering And Ranking
 
 Default stability filtering removes candidates that are normally unsuitable inside a chain:
 
 - conditional or uncontrolled control transfers;
 - interrupts, traps, halts, and privileged instructions;
-- oversized `retn` stack adjustments;
-- unmodelled instructions when forbidden by a constraint or by synthesis.
+- oversized `retn` stack adjustments.
 
-Bad-character filtering applies to each gadget address. Duplicate instruction sequences are removed per module unless `--all` is set. Semantic queries reject candidates that clobber requested values or violate stack, memory, terminator, architecture, or control-flow constraints.
+Bad-character filtering applies to each gadget address. Duplicate instruction sequences are removed per module unless `--all` is set. Command implementations perform targeted instruction-order checks but do not claim a complete execution model.
 
-Ranks are deterministic. They prefer shorter gadgets and lower stack, register, memory, control-flow, and uncertainty costs for the current goal. Pareto IDs expose candidates with side-effect tradeoffs that a single scalar rank would hide.
+Ranks are deterministic and prefer fewer instructions before using module, source, address, and raw text as tie breakers. ROPcatalog deliberately leaves full side-effect and chain reasoning to the human or agent consuming the candidate records.
 
 ## CLI Reference
 
@@ -195,7 +170,7 @@ ropcatalog [-h] [-b BAD_CHARACTERS] [-a] [-s {plain,python,js,cpp}] [-o]
 | `-o`, `--offset` | Emit base-relative addresses. Rejected for sources marked as `va`. |
 | `-e`, `--encoding` | Force source encoding instead of auto-detection. |
 | `--address-kind` | Mark extractor addresses as `unknown`, `rva`, or `va`. |
-| `-c`, `--command` | Run one semantic command and exit. |
+| `-c`, `--command` | Run one named search command and exit. |
 | `-q`, `--query` | Run one exact query and exit. Repeat for multiple queries. |
 | `--batch` | Read plain or JSON requests from a file. Use `-` for request input on standard input. |
 | `--serve` | Keep a file-backed catalog loaded and read JSON requests from standard input. |

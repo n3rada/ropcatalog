@@ -19,7 +19,6 @@ from prompt_toolkit.completion import WordCompleter
 # Local library imports
 from ..core import gadgets
 from ..core import registers
-from ..core import synthesis
 from . import formatters
 
 
@@ -107,7 +106,6 @@ class Terminal:
         self._gadgets = full_catalog
         self._formatter: formatters.GadgetFormatter = formatter or formatters.PlainFormatter()
         self._with_base_address = with_base_address
-        self._semantic_index = None
 
         self._commands = {
             "exit": self.exit_command,
@@ -186,17 +184,6 @@ class Terminal:
             Active gadget view.
         """
         return list(self._gadgets)
-
-    @property
-    def semantic_index(self) -> synthesis.SemanticIndex:
-        """Return the lazily constructed semantic synthesis index.
-
-        Returns:
-            Lazily constructed semantic index for the active catalog.
-        """
-        if self._semantic_index is None:
-            self._semantic_index = synthesis.SemanticIndex(self.gadgets)
-        return self._semantic_index
 
     def execute(self, command_input: str) -> list[gadgets.Gadget]:
         """Dispatch one normalized command and return gadget results.
@@ -887,29 +874,34 @@ class Terminal:
 
     @staticmethod
     def _stack_copy_to(gadget: gadgets.Gadget, reg: str) -> bool:
-        """Recognize a push/pop register copy in analyzed stack effects.
+        """Recognize a push/pop register copy from instruction order.
 
         Args:
             gadget: Gadget to inspect, rank, format, or apply.
             reg: Register name, optionally followed by a query constraint.
 
         Returns:
-            True when stack effects represent a coherent push/pop copy.
+            True when a prior pushed register supplies the target pop.
         """
         target = registers.canonical_register(reg, gadget.arch)
-        effect = gadget.semantics["assignments"].get(target, {})
-        if effect.get("kind") != "register" or effect.get("value") == target:
-            return False
-        source = effect["value"]
+        pushed = []
         for index, instruction in enumerate(gadget.instructions):
             mnemonic, _, operand = instruction.partition(" ")
-            if (
-                mnemonic == "push"
-                and registers.is_register(operand, gadget.arch)
-                and registers.canonical_register(operand, gadget.arch) == source
-                and not gadget.is_register_modified(source, gadget.instructions[:index])
-            ):
-                return True
+            if mnemonic == "push" and registers.is_register(operand, gadget.arch):
+                source = registers.canonical_register(operand, gadget.arch)
+                pushed.append((source, index))
+            elif mnemonic == "pop" and registers.is_register(operand, gadget.arch):
+                if not pushed:
+                    continue
+                source, push_index = pushed.pop()
+                if (
+                    registers.canonical_register(operand, gadget.arch) == target
+                    and source != target
+                    and not gadget.is_register_modified(
+                        source, gadget.instructions[push_index + 1:index]
+                    )
+                ):
+                    return True
         return False
 
     @requires_arg
@@ -2420,6 +2412,9 @@ class Terminal:
             all_functional_nops = True
             for instr in instructions[:-1]:
                 is_nop = False
+                if re.search(r"\b(?:rsp|esp|sp)\b", instr, re.IGNORECASE):
+                    all_functional_nops = False
+                    break
                 for pattern in functional_nop_patterns:
                     if re.match(pattern, instr.strip(), re.IGNORECASE):
                         is_nop = True
@@ -2429,13 +2424,7 @@ class Terminal:
                     all_functional_nops = False
                     break
 
-            if (
-                all_functional_nops
-                and len(instructions) >= 2
-                and gadget.semantics["stack_delta"] is not None
-                and not gadget.semantics["memory_reads"]
-                and not gadget.semantics["memory_writes"]
-            ):
+            if all_functional_nops and len(instructions) >= 2:
                 results.append(gadget)
 
         return results

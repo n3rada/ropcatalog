@@ -141,8 +141,8 @@ def output_fields(value: str) -> tuple[str, ...]:
         argparse.ArgumentTypeError: If no fields or unsupported fields are supplied.
     """
     available = {
-        "address", "address_kind", "arch", "bytes", "cost", "extractor", "extractor_version",
-        "formatted", "id", "instructions", "module", "raw", "semantics", "source_id",
+        "address", "address_kind", "arch", "bytes", "extractor", "extractor_version",
+        "formatted", "id", "instructions", "module", "raw", "source_id",
         "source_sha256",
     }
     fields = tuple(dict.fromkeys(part.strip() for part in value.split(",") if part.strip()))

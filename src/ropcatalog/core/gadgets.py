@@ -7,24 +7,21 @@ import re
 from pathlib import Path
 import time
 from collections.abc import Iterable, Iterator
-from typing import Any, TextIO
+from typing import TextIO
 
 # Local library imports
 from . import registers
-from . import semantics
-
-
 def sort_key(gadget: "Gadget") -> tuple[int, str, str, int, str]:
-    """Return the deterministic default ordering key for a gadget.
+    """Return the deterministic instruction-count ordering key for a gadget.
 
     Args:
         gadget: Gadget to rank.
 
     Returns:
-        Quality score, module, source identifier, address, and instructions.
+        Instruction count, module, source identifier, address, and instructions.
     """
     return (
-        gadget.semantics["quality"]["score"],
+        len(gadget.instructions),
         gadget.module or "",
         gadget.source_id or "",
         int(gadget.address, 16),
@@ -133,7 +130,7 @@ class Gadget:
         extractor_version: str | None = None,
         source_sha256: str | None = None,
     ) -> None:
-        """Normalize an extracted gadget and derive its semantic effects.
+        """Normalize an extracted gadget and its source metadata.
 
         Args:
             address: Extractor-reported hexadecimal address or offset.
@@ -173,7 +170,6 @@ class Gadget:
             instruction_string=normalized
         )
         self._raw = " ; ".join(self._instructions)
-        self._semantics = semantics.analyze(self._instructions, self._arch)
 
     def uses_only_volatile_regs(self) -> bool:
         """Check if gadget only uses volatile (caller-saved) registers.
@@ -479,15 +475,6 @@ class Gadget:
             Normalized target architecture.
         """
         return self._arch
-
-    @property
-    def semantics(self) -> dict[str, Any]:
-        """Return the analyzed register, memory, stack, and control effects.
-
-        Returns:
-            Derived register, memory, stack, control-flow, and quality model.
-        """
-        return self._semantics
 
     @property
     def source_id(self) -> str | None:

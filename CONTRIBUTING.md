@@ -1,6 +1,6 @@
 # Contributing
 
-Thank you for improving ROPcatalog. Follow the architecture, semantic modelling, and interface contracts in [`DEVELOPMENT.md`](DEVELOPMENT.md).
+Thank you for improving ROPcatalog. Follow the architecture and interface contracts in [`DEVELOPMENT.md`](DEVELOPMENT.md).
 
 ## Workflow
 
@@ -18,6 +18,6 @@ Thank you for improving ROPcatalog. Follow the architecture, semantic modelling,
 - The human contributor is responsible for understanding, reviewing, signing, and owning every submitted change.
 - Preserve another contributor's commits and authorship on shared pull requests unless a history rewrite is explicitly agreed.
 
-Examples: `feat(synthesis): support locked pivots`, `fix(jsonl): preserve clean standard output`, `test(semantics): cover partial registers`, and `docs: explain address kinds`.
+Examples: `feat(search): support controlled pivots`, `fix(jsonl): preserve clean standard output`, and `docs: explain address kinds`.
 
 Avoid vague subjects such as `fix stuff`, empty scopes such as `feat(): add search`, multi-line messages, and AI `Co-authored-by` trailers.

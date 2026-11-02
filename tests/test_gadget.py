@@ -73,63 +73,6 @@ class TestInstructionParsing:
         assert gadget.exact_match("pop rcx ; ret") is True
 
 
-class TestSemantics:
-    def test_pop_stack_effect(self, make_gadget):
-        gadget = make_gadget(raw="pop rdi ; ret", arch="x64")
-        assert gadget.semantics["stack_delta"] == 16
-        assert gadget.semantics["stack_pops"] == ["rdi"]
-        assert gadget.semantics["clobbers"] == ["rdi"]
-        assert gadget.semantics["terminator"] == "ret"
-
-    def test_memory_write_reads_pointer(self, make_gadget):
-        gadget = make_gadget(raw="mov qword ptr [rax], rdi ; ret", arch="x64")
-        assert gadget.semantics["register_reads"] == ["rax", "rdi"]
-        assert gadget.semantics["memory_writes"] == ["[rax]"]
-
-    def test_dynamic_pivot(self, make_gadget):
-        gadget = make_gadget(raw="xchg rsp, rax ; ret", arch="x64")
-        assert gadget.semantics["stack_delta"] is None
-
-    def test_non_ret_terminator_is_penalized(self, make_gadget):
-        call_gadget = make_gadget(raw="pop rdi ; call rax", arch="x64")
-        ret_gadget = make_gadget(raw="pop rdi ; ret", arch="x64")
-        assert sort_key(ret_gadget) < sort_key(call_gadget)
-
-    def test_symbolic_assignments_and_partial_writes(self, make_gadget):
-        gadget = make_gadget(raw="pop rax ; mov ecx, eax ; mov ax, dx ; ret", arch="x64")
-        assert gadget.semantics["assignments"]["rcx"] == {"kind": "register", "value": "rax"}
-        assert gadget.semantics["assignments"]["rax"]["kind"] == "partial"
-        details = {item["register"]: item for item in gadget.semantics["register_write_details"]}
-        assert details["rcx"]["zero_extends"] is True
-        assert details["rax"]["width"] == 16
-
-    def test_memory_effect_carries_written_value(self, make_gadget):
-        gadget = make_gadget(raw="mov qword ptr [rax], rdi ; ret", arch="x64")
-        assert gadget.semantics["memory_effects"]["writes"] == [{
-            "address": "[rax]", "value": {"kind": "register", "value": "rdi"}, "width": 64,
-        }]
-
-    def test_control_effects_model_syscall_and_iret(self, make_gadget):
-        syscall = make_gadget(raw="syscall", arch="x64")
-        iret = make_gadget(raw="swapgs ; iretq", arch="x64")
-        assert {"rcx", "r11"}.issubset(syscall.semantics["register_writes"])
-        assert iret.semantics["control_effects"][-1]["frame"] == ["ip", "cs", "flags", "sp", "ss"]
-        assert iret.semantics["stack_delta"] == 40
-
-    def test_pushad_and_popad_effects(self, make_gadget):
-        pushad = make_gadget(raw="pushad ; ret", arch="x86")
-        popad = make_gadget(raw="popad ; ret", arch="x86")
-        assert pushad.semantics["unknown"] == []
-        assert pushad.semantics["stack_delta"] is None
-        assert popad.semantics["stack_delta"] == 36
-        assert popad.semantics["assignments"]["eax"] == {"kind": "stack", "offset": 28}
-
-    def test_rp_low_register_alias(self, make_gadget):
-        gadget = make_gadget(raw="mov r14l, r14l ; ret", arch="x64")
-        assert gadget.semantics["register_writes"] == ["r14"]
-        assert gadget.semantics["register_write_details"][0]["width"] == 8
-
-
 class TestExactMatch:
     def test_exact_match_true(self, make_gadget):
         g = make_gadget(raw="pop eax ; ret")
