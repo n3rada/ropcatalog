@@ -44,7 +44,9 @@ flowchart TD
 | `src/ropcatalog/cli.py` | Argument contracts, source collection, interface dispatch |
 | `src/ropcatalog/core/gadgets.py` | Gadget normalization, extractor parsing, provenance, filtering, reusable catalog |
 | `src/ropcatalog/core/registers.py` | Architecture-aware register aliases used by targeted commands |
-| `src/ropcatalog/interface/terminal.py` | REPL and shared exact, partial, regex, and named search commands |
+| `src/ropcatalog/core/mips.py` | MIPS32 operand parsing, register writes, delay slots, and stability rules |
+| `src/ropcatalog/interface/terminal.py` | REPL, shared search commands, and per-architecture command dispatch |
+| `src/ropcatalog/interface/mips_commands.py` | MIPS implementations of the named retrieval commands |
 | `src/ropcatalog/application/requests.py` | Typed query and stable-ID request validation |
 | `src/ropcatalog/application/workflows.py` | Bounded query execution and record serialization |
 | `src/ropcatalog/interface/output.py` | Capability contract, canonical JSONL, module artifacts |
@@ -53,6 +55,8 @@ flowchart TD
 ## Loading and Identity
 
 ANSI escapes are removed before parsing. Every gadget retains its module, source SHA-256, source identifier, address kind, architecture, optional extractor version, and opcode bytes. Per-module uniqueness uses source, module, and normalized instructions. Default iteration excludes unstable gadgets; `--all` disables duplicate removal, and `/n` explicitly includes normally filtered candidates for named commands.
+
+Supported architectures are `x86`, `x64`, `mips` (big-endian), and `mipsel`. MIPS is detected from `$`-prefixed registers. Extractor text carries no byte order, so detection reports `mips` and announces the assumption; `--arch` overrides detection for extractor text only, never for catalog records.
 
 Address meaning remains explicit: `rva` may be rebased, `va` is absolute, and `unknown` is not silently treated as either. Preserve `ropcatalog.catalog.v1` compatibility or introduce a new schema rather than mutating saved records.
 
@@ -64,7 +68,7 @@ JSONL and serve output emit one canonical object per response. Routine diagnosti
 
 ## Common Changes
 
-When adding an extractor format, extend format detection and parsing in `gadgets.py` while preserving generic parsing and provenance. When adding a named retrieval command, keep execution in `terminal.py` and update the capability contract, README, and real-example command coverage. Prefer conservative targeted checks; return candidates for human or agent review rather than claiming modeled execution effects.
+When adding an extractor format, extend format detection and parsing in `gadgets.py` while preserving generic parsing and provenance. When adding a named retrieval command, keep execution in `terminal.py` and update the capability contract, README, and real-example command coverage. `Terminal` sends MIPS gadgets to `mips_commands.py` and all others to the x86/x64 handlers, so give a new command a MIPS handler or let it report that it has no MIPS equivalent. MIPS checks must read register effects from `core/mips.py`, which accounts for delay slots and for linking calls that return into the gadget, rather than matching instruction text. Prefer conservative targeted checks; return candidates for human or agent review rather than claiming modeled execution effects.
 
 Run the affected tests, or the full suite with:
 

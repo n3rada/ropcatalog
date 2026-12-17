@@ -4,7 +4,7 @@
 import re
 
 # Local library imports
-from ..core.gadgets import Gadget
+from ..core.gadgets import Gadget, pack_format
 
 class GadgetFormatter:
     def format(self, gadget: Gadget, with_base_address: bool = False) -> str:
@@ -48,12 +48,9 @@ class PythonFormatter(GadgetFormatter):
             with_base_address: Whether formatted addresses use module base expressions.
 
         Returns:
-            Architecture-width ``struct.pack`` expression for the gadget.
+            Architecture-width and byte-order ``struct.pack`` expression for the gadget.
         """
-        # Use correct pack format based on architecture
-        pack_format = "<Q" if gadget.arch == 'x64' else "<L"
-        
-        header = f'rop += pack("{pack_format}", '
+        header = f'rop += pack("{pack_format(gadget.arch)}", '
         if with_base_address:
             header += f"ba__{gadget.module} + "
         header += gadget.address

@@ -1,7 +1,7 @@
 # ropcatalog/core/registers.py
 
 """
-Register definitions for x86 and x64 architectures.
+Register definitions for x86, x64, and 32-bit MIPS architectures.
 
 This module centralizes all register-related constants and helper functions
 for better maintainability and consistency across the codebase.
@@ -9,6 +9,14 @@ for better maintainability and consistency across the codebase.
 
 # Built-in imports
 from typing import Set, Dict, List
+
+# ============================================================================
+# ARCHITECTURE NAMES
+# ============================================================================
+
+# ``mips`` is big-endian and ``mipsel`` little-endian, following GNU triples.
+MIPS_ARCHITECTURES = frozenset({"mips", "mipsel"})
+SUPPORTED_ARCHITECTURES = ("x86", "x64", "mips", "mipsel")
 
 # ============================================================================
 # X86 REGISTER DEFINITIONS
@@ -144,6 +152,43 @@ SUB_REGISTERS_X64: Dict[str, List[str]] = {
 }
 
 # ============================================================================
+# MIPS32 (O32 ABI) REGISTER DEFINITIONS
+# ============================================================================
+
+# General-purpose registers in hardware-number order.
+MIPS_GPR_NAMES: tuple[str, ...] = (
+    "$zero", "$at", "$v0", "$v1", "$a0", "$a1", "$a2", "$a3",
+    "$t0", "$t1", "$t2", "$t3", "$t4", "$t5", "$t6", "$t7",
+    "$s0", "$s1", "$s2", "$s3", "$s4", "$s5", "$s6", "$s7",
+    "$t8", "$t9", "$k0", "$k1", "$gp", "$sp", "$fp", "$ra",
+)
+
+# Alternative spellings resolved to the canonical name above.
+MIPS_ALIASES: Dict[str, str] = {
+    "$s8": "$fp",
+    "$r0": "$zero",
+    **{f"${number}": name for number, name in enumerate(MIPS_GPR_NAMES)},
+}
+
+MIPS_REGISTERS: Set[str] = set(MIPS_GPR_NAMES) | set(MIPS_ALIASES)
+
+SUB_REGISTERS_MIPS: Dict[str, List[str]] = {
+    name: [name, *sorted(alias for alias, target in MIPS_ALIASES.items() if target == name)]
+    for name in MIPS_GPR_NAMES
+}
+
+# Caller-saved registers that a callee may clobber under the o32 ABI.
+VOLATILE_MIPS: Set[str] = {
+    "$at", "$v0", "$v1", "$a0", "$a1", "$a2", "$a3",
+    "$t0", "$t1", "$t2", "$t3", "$t4", "$t5", "$t6", "$t7", "$t8", "$t9",
+}
+
+# Callee-saved registers under the o32 ABI.
+NONVOLATILE_MIPS: Set[str] = {
+    "$s0", "$s1", "$s2", "$s3", "$s4", "$s5", "$s6", "$s7", "$fp", "$gp", "$sp",
+}
+
+# ============================================================================
 # INSTRUCTION MODIFIERS
 # ============================================================================
 
@@ -154,12 +199,42 @@ SINGLE_OPERAND_MODIFIERS: Set[str] = {"inc", "dec", "neg", "not", "pop", "bswap"
 # HELPER FUNCTIONS
 # ============================================================================
 
+def is_mips(arch: str) -> bool:
+    """Return whether an architecture name denotes 32-bit MIPS of either byte order.
+
+    Args:
+        arch: Architecture name.
+
+    Returns:
+        True for ``mips`` and ``mipsel``; otherwise ``False``.
+    """
+    return arch.lower() in MIPS_ARCHITECTURES
+
+
+def normalize_register(reg: str, arch: str = 'x86') -> str:
+    """Normalize a user-supplied register spelling for an architecture.
+
+    MIPS registers may be typed with or without the ``$`` sigil (``a0`` or ``$a0``).
+
+    Args:
+        reg: Register name as typed.
+        arch: Target architecture.
+
+    Returns:
+        Lowercase register spelling, with the ``$`` sigil added for MIPS.
+    """
+    reg = reg.lower().strip()
+    if is_mips(arch) and reg and not reg.startswith("$"):
+        return f"${reg}"
+    return reg
+
+
 def get_registers(arch: str) -> Set[str]:
     """
     Get all registers for the given architecture.
 
     Args:
-        arch: Architecture name ('x86' or 'x64')
+        arch: Architecture name ('x86', 'x64', 'mips', or 'mipsel')
 
     Returns:
         Set of all valid register names for the architecture
@@ -169,6 +244,8 @@ def get_registers(arch: str) -> Set[str]:
         {'rax', 'rbx', 'rcx', ..., 'r15b', 'sil', 'dil'}
     """
     arch = arch.lower()
+    if is_mips(arch):
+        return MIPS_REGISTERS
     return X64_REGISTERS if arch == 'x64' else X86_REGISTERS
 
 
@@ -189,6 +266,8 @@ def get_volatile_registers(arch: str) -> Set[str]:
         {'rax', 'rcx', 'rdx', 'r8', 'r9', 'r10', 'r11', ...}
     """
     arch = arch.lower()
+    if is_mips(arch):
+        return VOLATILE_MIPS
     return VOLATILE_X64 if arch == 'x64' else VOLATILE_X86
 
 
@@ -209,6 +288,8 @@ def get_nonvolatile_registers(arch: str) -> Set[str]:
         {'rbx', 'rbp', 'rsi', 'rdi', 'rsp', 'r12', 'r13', 'r14', 'r15', ...}
     """
     arch = arch.lower()
+    if is_mips(arch):
+        return NONVOLATILE_MIPS
     return NONVOLATILE_X64 if arch == 'x64' else NONVOLATILE_X86
 
 
@@ -230,6 +311,8 @@ def get_sub_registers(arch: str) -> Dict[str, List[str]]:
         ['rax', 'eax', 'ax', 'al', 'ah']
     """
     arch = arch.lower()
+    if is_mips(arch):
+        return SUB_REGISTERS_MIPS
     return SUB_REGISTERS_X64 if arch == 'x64' else SUB_REGISTERS_X86
 
 
@@ -244,6 +327,8 @@ def canonical_register(reg: str, arch: str = 'x86') -> str:
         Architecture-width register name, or the normalized input when unknown.
     """
     reg = reg.lower().strip()
+    if is_mips(arch):
+        return MIPS_ALIASES.get(reg, reg)
     for canonical, aliases in get_sub_registers(arch).items():
         if reg in aliases:
             return canonical

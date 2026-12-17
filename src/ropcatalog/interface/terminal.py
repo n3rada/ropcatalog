@@ -20,6 +20,7 @@ from prompt_toolkit.completion import WordCompleter
 from ..core import gadgets
 from ..core import registers
 from . import formatters
+from . import mips_commands
 
 
 class GadgetCatalog(Protocol):
@@ -81,10 +82,15 @@ class Terminal:
     SUPPORTED_QUERY_COMMANDS = frozenset({
         ".", "/", "?", "add", "addmem", "call", "copy", "copyto", "dec",
         "decmem", "deref", "funcnop", "inc", "incmem", "jump", "list",
-        "loadcr", "memoff", "mov", "neg", "nop", "not", "pop", "popad",
-        "ppr", "push", "pushad", "read", "ret", "save", "saveto", "sub",
-        "submem", "swap", "syscall", "transition", "writereg", "writebyte",
-        "writeimm", "writeptr", "zero",
+        "loadcr", "memoff", "mov", "neg", "nop", "not", "pivot", "pop",
+        "popad", "ppr", "push", "pushad", "read", "ret", "save", "saveto",
+        "stackaddr", "sub", "submem", "swap", "syscall", "transition",
+        "writereg", "writebyte", "writeimm", "writeptr", "zero",
+    })
+
+    # Commands that operate on instruction text alone and behave identically on every architecture.
+    ARCH_NEUTRAL_COMMANDS = frozenset({
+        ".", "/", "?", "clear", "exit", "help", "list", "offset", "style", "uniq",
     })
 
     # ──────────────────────────────────────────────────────────────────
@@ -106,6 +112,7 @@ class Terminal:
         self._gadgets = full_catalog
         self._formatter: formatters.GadgetFormatter = formatter or formatters.PlainFormatter()
         self._with_base_address = with_base_address
+        self._mips = mips_commands.MipsCommands()
 
         self._commands = {
             "exit": self.exit_command,
@@ -151,6 +158,7 @@ class Terminal:
             "pushad": self.push_all,
             "popad": self.pop_all,
             "pivot": self.stack_pivot,
+            "stackaddr": self.find_stack_address,
             "writebyte": self.write_byte,
             "nop": self.find_nop,
             "funcnop": self.find_functional_nop,
@@ -234,7 +242,7 @@ class Terminal:
 
         # Execute the command
         try:
-            results = self._commands[cmd](args) or []
+            results = self._dispatch(cmd, args) or []
         finally:
             if use_full_catalog:
                 self._gadgets.use_full_catalog(False)
@@ -248,6 +256,31 @@ class Terminal:
             raise SystemExit(0)
 
         return results if isinstance(results, list) else []
+
+    def _dispatch(self, cmd: str, args: str | None) -> Any:
+        """Run a command with the implementation matching each gadget's architecture.
+
+        MIPS gadgets go to the MIPS command set; every other gadget goes to the
+        x86/x64 implementation. Text-only commands run once over the whole catalog.
+
+        Args:
+            cmd: Lowercase command name.
+            args: Command argument text after modifiers are removed.
+
+        Returns:
+            The handler result: a gadget list for retrieval commands.
+        """
+        handler = self._commands[cmd]
+        if cmd in self.ARCH_NEUTRAL_COMMANDS:
+            return handler(args)
+        mips_gadgets = [gadget for gadget in self._gadgets if mips_commands.is_mips_gadget(gadget)]
+        if not mips_gadgets:
+            return handler(args)
+        results = self._mips.run(cmd, args, mips_gadgets)
+        if len(mips_gadgets) < len(self._gadgets):
+            other = handler(args) or []
+            results = [gadget for gadget in other if not mips_commands.is_mips_gadget(gadget)] + results
+        return results
 
     def start(self) -> int:
         """Run the interactive REPL until exit or repeated interruption.
@@ -400,6 +433,7 @@ class Terminal:
                 "popad": "Find POPAD/POPAL gadgets",
                 "ppr": "Find pop-pop-ret sequences",
                 "pivot": "Stack pivot gadgets (pivot all/reg/imm)",
+                "stackaddr": "Stack address into a register (e.g., stackaddr rcx, stackaddr a0)",
             },
             "Control Flow": {
                 "jump": "Jump gadgets (e.g., jump esp)",
@@ -418,6 +452,12 @@ class Terminal:
             print("-" * 70)
             for cmd, desc in commands.items():
                 print(f"  {cmd:<10} {desc}")
+
+        print("\nMIPS (registers with or without $, e.g., pop ra or pop $ra):")
+        print("-" * 70)
+        for cmd, desc in mips_commands.HELP.items():
+            print(f"  {cmd:<10} {desc}")
+        print(f"  No MIPS equivalent: {', '.join(sorted(mips_commands.UNSUPPORTED))}")
 
 
         print("\n" + "="*70)
@@ -2181,6 +2221,52 @@ class Terminal:
                                     results.append(gadget)
                                     break
 
+        return results
+
+    def find_stack_address(self, reg: str | None = None) -> list[gadgets.Gadget]:
+        """Find gadgets that leave a stack address in a register (e.g., lea rcx, [rsp+0x20]).
+
+        Args:
+            reg: Optional destination register.
+
+        Returns:
+            Matching gadgets in active catalog order.
+        """
+        print(f"[*] Finding gadgets that put a stack address into {reg or 'any register'}")
+        patterns = [
+            r"lea (\w+), (?:\w+ )?(?:ptr )?\[(?:rsp|esp)(?:\s*[+\-]\s*(?:0x[0-9a-f]+|\d+))?\]",
+            r"mov (\w+), (?:rsp|esp)",
+        ]
+        results = []
+        for gadget in self._gadgets:
+            arch = gadget.arch
+            if reg and not registers.is_register(reg, arch):
+                continue
+            stack = {registers.canonical_register("esp", arch), registers.canonical_register("rsp", arch)}
+            for index, instruction in enumerate(gadget.instructions):
+                destination = None
+                for pattern in patterns:
+                    if match := re.fullmatch(pattern, instruction):
+                        destination = match.group(1)
+                if instruction in {"push esp", "push rsp"}:
+                    following = gadget.instructions[index + 1:]
+                    popped = next(
+                        (item for item in following if item.startswith(("pop ", "push "))),
+                        "",
+                    )
+                    if popped.startswith("pop "):
+                        destination = popped.split(maxsplit=1)[1]
+                        index = gadget.instructions.index(popped, index + 1)
+                if (
+                    destination is None
+                    or not registers.is_register(destination, arch)
+                    or registers.canonical_register(destination, arch) in stack
+                    or (reg and registers.canonical_register(reg, arch) != registers.canonical_register(destination, arch))
+                    or gadget.is_register_modified(destination, gadget.instructions[index + 1:])
+                ):
+                    continue
+                results.append(gadget)
+                break
         return results
 
     # ──────────────────────────────────────────────────────────────────

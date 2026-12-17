@@ -7,6 +7,7 @@ import re
 from typing import Any, TextIO
 
 # Local library imports
+from ..core import registers
 from . import terminal
 
 def interface_contract() -> dict[str, Any]:
@@ -32,6 +33,7 @@ def interface_contract() -> dict[str, Any]:
             "serve": {"argument": "--serve", "transport": "JSONL standard input/output"},
         },
         "address_kinds": ["unknown", "rva", "va"],
+        "architectures": list(registers.SUPPORTED_ARCHITECTURES),
         "gadget_fields": [
             "id", "source_id", "source_sha256", "extractor", "extractor_version", "module",
             "address", "address_kind", "arch", "bytes", "raw", "instructions", "formatted",

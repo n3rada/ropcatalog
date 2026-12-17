@@ -2,7 +2,7 @@
 
 ## Project
 
-ROPcatalog is a Python 3.10+ post-extraction x86/x64 ROP gadget catalogue, semantic search engine, and bounded chain synthesiser. It consumes output from existing extractors; it does not scan or disassemble binaries itself.
+ROPcatalog is a Python 3.10+ post-extraction x86, x64, and 32-bit MIPS ROP gadget catalogue, semantic search engine, and bounded chain synthesiser. It consumes output from existing extractors; it does not scan or disassemble binaries itself.
 
 Read [`DEVELOPMENT.md`](DEVELOPMENT.md) when changing source parsing, gadget semantics, search commands, constraints, synthesis, verification, machine interfaces, formatting, or artefact handling. For focused changes, read only the relevant section and its linked files.
 

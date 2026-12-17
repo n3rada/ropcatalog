@@ -8,15 +8,27 @@ from pathlib import Path
 from chardet import UniversalDetector
 
 
+_MIPS_GADGET_LINE = re.compile(
+    r"^\s*0x[0-9a-f]+\s*:.*\$(?:zero|at|v[01]|a[0-3]|t[0-9]|s[0-8]|k[01]|gp|sp|fp|ra)\b",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
 def detect_arch_from_text(content: str) -> str:
-    """Detect x86 or x64 architecture from gadget extractor output.
+    """Detect the architecture from gadget extractor output.
+
+    MIPS is recognized by ``$``-prefixed register names. Extractor text does not
+    record MIPS byte order, so MIPS is reported as big-endian ``mips``; callers
+    select ``mipsel`` explicitly.
 
     Args:
         content: Gadget extractor output to inspect.
 
     Returns:
-        Detected ``x86`` or ``x64`` architecture.
+        Detected ``x86``, ``x64``, or ``mips`` architecture.
     """
+    if _MIPS_GADGET_LINE.search(content):
+        return "mips"
     for line in content.splitlines():
         line = line.strip().lower()
         if line.startswith("fileformat:") and "arch:" in line:
@@ -79,14 +91,14 @@ def detect_file_encoding(file_path: Path) -> str:
 
 def detect_arch_from_file(file_path: Path, encoding: str | None = None) -> str:
     """
-    Detects the architecture ('x86' or 'x64') from the rp++ dump file.
+    Detects the architecture ('x86', 'x64', or 'mips') from a gadget dump file.
 
     Args:
-        file_path (Path): Path to the rp++ gadget dump file.
+        file_path (Path): Path to the gadget dump file.
         encoding (str | None): File encoding. Auto-detected if None.
 
     Returns:
-        str: 'x86' or 'x64'. Defaults to 'x86' if not found.
+        str: 'x86', 'x64', or 'mips'. Defaults to 'x86' if not found.
     """
     if not encoding:
         encoding = detect_file_encoding(file_path)

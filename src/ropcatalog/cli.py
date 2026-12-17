@@ -8,6 +8,7 @@ import sys
 
 # Local library imports
 from .core import gadgets
+from .core import registers
 from .core import utils
 from .application.requests import Query, parse_batch_queries
 from .application.workflows import execute_queries
@@ -65,6 +66,7 @@ def validate_arguments(
             or parsed.bad_characters or parsed.all or parsed.offset
             or parsed.encoding or parsed.style != "plain" or parsed.verbose
             or parsed.stdin_module or parsed.address_kind != "unknown"
+            or parsed.arch != "auto"
         ):
             parser.error("--capabilities must be used alone")
         return parsed
@@ -180,7 +182,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ropcatalog",
         add_help=True,
-        description="Fast x86/x64 gadget retrieval from rp++, ROPgadget, and Ropper output.",
+        description="Fast x86/x64/MIPS gadget retrieval from rp++, ROPgadget, and Ropper output.",
         exit_on_error=True,
     )
 
@@ -235,6 +237,15 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["unknown", "rva", "va"],
         default="unknown",
         help="Describe extractor addresses as unknown, relative, or virtual addresses.",
+    )
+    parser.add_argument(
+        "--arch",
+        choices=["auto", *registers.SUPPORTED_ARCHITECTURES],
+        default="auto",
+        help=(
+            "Architecture of extractor text (default: auto-detect). MIPS text is detected "
+            "as big-endian 'mips'; pass 'mipsel' for little-endian targets."
+        ),
     )
 
     query_source = parser.add_mutually_exclusive_group()
@@ -408,6 +419,7 @@ def _run() -> int:
             input_stream=input_stream,
             input_module=args.stdin_module or "stdin",
             address_kind=args.address_kind,
+            arch=args.arch,
         )
     except (OSError, ValueError) as error:
         if noninteractive:

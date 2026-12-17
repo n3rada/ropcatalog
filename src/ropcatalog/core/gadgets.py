@@ -10,7 +10,10 @@ from collections.abc import Iterable, Iterator
 from typing import TextIO
 
 # Local library imports
+from . import mips
 from . import registers
+
+
 def sort_key(gadget: "Gadget") -> tuple[int, str, str, int, str]:
     """Return the deterministic instruction-count ordering key for a gadget.
 
@@ -27,6 +30,23 @@ def sort_key(gadget: "Gadget") -> tuple[int, str, str, int, str]:
         int(gadget.address, 16),
         gadget.raw,
     )
+
+
+def pack_format(arch: str) -> str:
+    """Return the ``struct`` format for one chain word on an architecture.
+
+    Args:
+        arch: Target architecture.
+
+    Returns:
+        ``<Q`` for x64, ``>L`` for big-endian MIPS, and ``<L`` otherwise.
+    """
+    arch = arch.lower()
+    if arch == "x64":
+        return "<Q"
+    if arch == "mips":
+        return ">L"
+    return "<L"
 
 
 class Gadget:
@@ -136,7 +156,7 @@ class Gadget:
             address: Extractor-reported hexadecimal address or offset.
             raw_string: Extracted instruction sequence and optional opcode bytes.
             module: Source module name, when known.
-            arch: Target architecture, either ``x86`` or ``x64``.
+            arch: Target architecture: ``x86``, ``x64``, ``mips``, or ``mipsel``.
             source_id: Stable identifier for the complete extractor source.
             bytes_hex: Concatenated hexadecimal opcode bytes, when available.
             address_kind: Address interpretation, ``unknown``, ``rva``, or ``va``.
@@ -177,6 +197,8 @@ class Gadget:
         Returns:
             True when gadget only uses volatile (caller-saved) registers; otherwise ``False``.
         """
+        if registers.is_mips(self._arch):
+            return mips.uses_only_volatile(self._instructions)
 
         nonvolatile = registers.get_nonvolatile_registers(self._arch)
 
@@ -197,6 +219,8 @@ class Gadget:
         Returns:
             True when register or its sub-registers are modified; otherwise ``False``.
         """
+        if registers.is_mips(self._arch):
+            return mips.modifies(instructions, reg)
 
         sub_registers = registers.get_sub_registers(self._arch)
         canonical = registers.canonical_register(reg, self._arch)
@@ -251,6 +275,8 @@ class Gadget:
         Returns:
             True when gadget contains unstable/unpredictable operations; otherwise ``False``.
         """
+        if registers.is_mips(self._arch):
+            return mips.is_unstable(self._instructions)
 
         # Check standard unstable ops (without "call")
         for op in self.UNSTABLE_OPS:
@@ -395,9 +421,9 @@ class Gadget:
             with_base_address: Whether formatted addresses use module base expressions.
 
         Returns:
-            Python 32-bit ``struct.pack`` expression for the gadget.
+            Architecture-width and byte-order ``struct.pack`` expression for the gadget.
         """
-        header = 'rop += pack("<L", '
+        header = f'rop += pack("{pack_format(self._arch)}", '
         if with_base_address:
             header += f"ba__{self._module} + "
         header += self._address
@@ -550,6 +576,7 @@ class Gadgets:
         input_stream: TextIO | None = None,
         input_module: str = "stdin",
         address_kind: str = "unknown",
+        arch: str = "auto",
     ) -> None:
         """Load, filter, and deduplicate gadgets from extractor sources.
 
@@ -560,11 +587,14 @@ class Gadgets:
             input_stream: Optional stream supplying gadget extractor output.
             input_module: Module label assigned to standard-input content.
             address_kind: Interpretation of addresses as unknown, relative, or virtual.
+            arch: Architecture for extractor text, or ``auto`` to detect it.
+                Reusable catalogs always keep their recorded architecture.
         """
         self._bad_characters = bad_chars
         self._encoding = encoding
         self._unique_mode = True
         self._address_kind = address_kind
+        self._arch = arch.lower()
 
         all_gadgets = []
         for file_path in file_paths:
@@ -735,8 +765,17 @@ class Gadgets:
 
         from .utils import detect_arch_from_text
 
-        arch = detect_arch_from_text(file_content)
-        print(f"[+] Detected architecture: {arch}")
+        if self._arch == "auto":
+            arch = detect_arch_from_text(file_content)
+            print(f"[+] Detected architecture: {arch}")
+            if arch == "mips":
+                print(
+                    "[i] Extractor text does not record MIPS byte order; assuming "
+                    "big-endian 'mips' (use --arch mipsel for little-endian)."
+                )
+        else:
+            arch = self._arch
+            print(f"[+] Using architecture: {arch}")
 
         bad_char_count = 0
         results = []
